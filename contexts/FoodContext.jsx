@@ -1,13 +1,13 @@
-// context/FoodContext.js
 import { router } from "expo-router";
 import {
-    addDoc,
-    collection,
-    deleteDoc,
-    doc,
-    onSnapshot,
-    query,
-    where,
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  updateDoc,
+  where,
 } from "firebase/firestore";
 import { createContext, useState } from "react";
 import { db } from "../firebaseConfig";
@@ -78,13 +78,35 @@ export default function FoodProvider({ children }) {
     router.push("/");
   }
 
+  // Edit Profile
+  async function editProfile({ name, email }) {
+    if (!currentUser) return { success: false, error: "No user logged in" };
+
+    try {
+      // Check if new email is taken
+      if (email !== currentUser.email) {
+        const q = query(collection(db, "users"), where("email", "==", email));
+        const snapshot = await new Promise((resolve) =>
+          onSnapshot(q, (snap) => resolve(snap))
+        );
+        if (!snapshot.empty) throw new Error("Email already taken");
+      }
+
+      const userRef = doc(db, "users", currentUser.id);
+      await updateDoc(userRef, { name, email });
+      setCurrentUser({ ...currentUser, name, email });
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }
+
   // Place order
   async function placeOrder(food, quantity) {
     if (!currentUser) return { success: false, error: "Please log in first" };
-
     try {
       const total = (food.price * quantity).toFixed(2);
-
       await addDoc(collection(db, "orders"), {
         userId: currentUser.id,
         foodId: food.id,
@@ -94,14 +116,13 @@ export default function FoodProvider({ children }) {
         total,
         createdAt: new Date(),
       });
-
       return { success: true };
     } catch (err) {
       return { success: false, error: err.message };
     }
   }
 
-  // ✅ Cancel order
+  // Cancel order
   async function cancelOrder(orderId) {
     try {
       await deleteDoc(doc(db, "orders", orderId));
@@ -111,35 +132,25 @@ export default function FoodProvider({ children }) {
     }
   }
 
-  // ✅ Get realtime orders
+  // Subscribe orders in real-time
   function subscribeOrders(callback) {
     if (!currentUser) {
       callback([]);
       return () => {};
     }
 
-    try {
-      const q = query(
-        collection(db, "orders"),
-        where("userId", "==", currentUser.id)
-      );
-
-      const unsubscribe = onSnapshot(q, (snapshot) => {
-        let orders = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-        orders = orders.sort((a, b) => {
-          const aDate = a.createdAt?.toDate ? a.createdAt.toDate() : new Date(a.createdAt);
-          const bDate = b.createdAt?.toDate ? b.createdAt.toDate() : new Date(b.createdAt);
-          return bDate - aDate;
-        });
-        callback(orders);
+    const q = query(collection(db, "orders"), where("userId", "==", currentUser.id));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      let orders = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      orders.sort((a, b) => {
+        const aDate = a.createdAt?.toDate ? a.createdAt.toDate() : new Date(a.createdAt);
+        const bDate = b.createdAt?.toDate ? b.createdAt.toDate() : new Date(b.createdAt);
+        return bDate - aDate;
       });
+      callback(orders);
+    });
 
-      return unsubscribe;
-    } catch (err) {
-      console.error("Error subscribing to orders:", err.message);
-      callback([]);
-      return () => {};
-    }
+    return unsubscribe;
   }
 
   return (
@@ -148,8 +159,9 @@ export default function FoodProvider({ children }) {
         createAccount,
         signIn,
         logout,
+        editProfile, // ✅ new
         placeOrder,
-        cancelOrder, // ✅ expose cancel
+        cancelOrder,
         subscribeOrders,
         currentUser,
       }}
